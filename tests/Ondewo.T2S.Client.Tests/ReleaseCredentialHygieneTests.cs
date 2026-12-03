@@ -102,77 +102,30 @@ namespace Ondewo.T2S.Client.Tests
         public void TheReleasePublishesToNugetBeforeTheGithubRelease()
         {
             // A NuGet push that fails after the GitHub release would leave a GitHub release for a version that
-            // is not on nuget.org. The tag goes first: it is what triggers release.yml.
+            // is not on nuget.org. The tag goes first: a GitHub release needs it.
             List<string> steps = Recipe("release").Split('\n').Select(line => line.Trim()).ToList();
             int tag = steps.IndexOf("make create_release_tag");
-            int nuget = steps.IndexOf("make publish");
-            int github = steps.IndexOf("make push_to_gh");
+            int nuget = steps.IndexOf("make push_to_nuget_via_docker_image");
+            int github = steps.IndexOf("make release_to_github_via_docker_image");
 
-            Assert.True(tag >= 0 && nuget >= 0 && github >= 0, "release must run create_release_tag, publish and push_to_gh");
-            Assert.True(tag < nuget, "create_release_tag must run before publish");
-            Assert.True(nuget < github, "publish (NuGet) must run before push_to_gh (GitHub release)");
+            Assert.True(tag >= 0 && nuget >= 0 && github >= 0, "release must tag, push to NuGet and release to GitHub");
+            Assert.True(tag < nuget, "create_release_tag must run before the NuGet push");
+            Assert.True(nuget < github, "the NuGet push must run before the GitHub release");
         }
 
         [Fact]
-        public void NoWorkflowInterpolatesASecretIntoARunScript()
+        public void NoWorkflowReadsAGitHubSecretOrPublishes()
         {
-            // `${{ secrets.X }}` inside run: is substituted into the script text, i.e. bash's argv and
-            // the step log; it belongs in env: and the script reads $X.
-            foreach (string workflow in Workflows())
+            // A release runs only on the release host, with the credentials from ondewo-devops-accounts: no credential is stored in GitHub, and no workflow pushes to nuget.org or creates a release.
+            List<string> workflows = Workflows().ToList();
+            Assert.NotEmpty(workflows);
+            var forbidden = new Regex(@"secrets\.|nuget push|push_to_nuget|make publish\b|push_to_gh|release create|ondewo_release|make release\b");
+            foreach (string workflow in workflows)
             {
-                Assert.Empty(RunScriptLines(File.ReadAllLines(workflow))
-                    .Where(line => line.Text.Contains("${{ secrets.", StringComparison.Ordinal))
+                Assert.Empty(File.ReadAllLines(workflow)
+                    .Select((text, index) => (Line: index + 1, Text: text))
+                    .Where(line => forbidden.IsMatch(line.Text))
                     .Select(line => $"{Path.GetFileName(workflow)}:{line.Line}: {line.Text.Trim()}"));
-            }
-        }
-
-        [Fact]
-        public void TheWorkflowScanSeesRunScripts()
-        {
-            // Guards RunScriptLines: a block scalar and a one-line run: are both recognised, with: is not.
-            string[] sample =
-            {
-                "    steps:",
-                "      - name: a",
-                "        run: echo ${{ secrets.ONE }}",
-                "      - name: b",
-                "        with:",
-                "          token: ${{ secrets.TWO }}",
-                "      - run: |",
-                "          set -eu",
-                "          curl ${{ secrets.THREE }}",
-                "        env:",
-                "          X: ${{ secrets.FOUR }}",
-            };
-            List<string> hits = RunScriptLines(sample).Where(l => l.Text.Contains("secrets.", StringComparison.Ordinal)).Select(l => l.Text.Trim()).ToList();
-
-            Assert.Equal(new[] { "run: echo ${{ secrets.ONE }}", "curl ${{ secrets.THREE }}" }, hits);
-        }
-
-        /// <summary>The lines of every <c>run:</c> script (one-line or block scalar), 1-based.</summary>
-        private static IEnumerable<(int Line, string Text)> RunScriptLines(string[] lines)
-        {
-            var run = new Regex(@"^(?<indent>\s*)(?:-\s+)?run:\s*(?<value>.*)$");
-            for (int i = 0; i < lines.Length; i++)
-            {
-                Match match = run.Match(lines[i]);
-                if (!match.Success)
-                {
-                    continue;
-                }
-
-                yield return (i + 1, lines[i]);
-                int keyIndent = lines[i].IndexOf("run:", StringComparison.Ordinal);
-                for (int j = i + 1; j < lines.Length; j++)
-                {
-                    string next = lines[j];
-                    if (next.Trim().Length > 0 && next.Length - next.TrimStart().Length <= keyIndent)
-                    {
-                        break;
-                    }
-
-                    yield return (j + 1, next);
-                }
             }
         }
 

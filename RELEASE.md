@@ -7,6 +7,7 @@
 ### Improvements
 
 * Tracking API Version [6.8.0](https://github.com/ondewo/ondewo-t2s-api/releases/tag/6.8.0) ( [Documentation](https://ondewo.github.io/ondewo-t2s-api/) )
+* The build and the release run in docker, as in ondewo-nlu-client-csharp: every `dotnet` and `gh` call runs in the utils image built from `Dockerfile.utils`, the compiler container runs as the invoking user (no `sudo`), the GitHub token is validated before anything is pushed, NuGet is published from the release host and the GitHub release is created last. The tag-triggered `release.yml` workflow is removed: CI only tests.
 
 *****************
 
